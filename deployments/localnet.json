@@ -1,0 +1,11 @@
+{
+  "cluster": "localnet",
+  "programId": "5t74xafsmNBxRch5pczSey9HvBfD3Qu9qsV3c2e9fbQo",
+  "config": "C2HwJDwFX3kK5eLKhoFmzz8DRyScFtV1tXpN8gt1n7dm",
+  "usdcMint": "GNxLGnmD9KDS2cjw2FqXGfNR4KxV6KgruvhADJP5ZUfD",
+  "treasury": "9KLBc4QqbTdbFhr6jYoaebWcV2xRqQhEBjKydiwqz5fN",
+  "treasuryUsdcAta": "6nXt1GTEz7unHmj7rMAK7TvvMu4FJ8BeM8uPkWGR2DvV",
+  "admin": "5yJDT2paAfSRR6V7NJ7erp9LJveMEpKNzoZfQqqi7yDJ",
+  "faucet": "HBuTCgn278F6VJeRkN63m8symVsBKmhE5zHG3g42YKJd",
+  "keeper": "FCB3MW2vsemEJsHDaXKUnghuLejk7bihtq3GpAHoMztG"
+}

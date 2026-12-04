@@ -1,0 +1,28 @@
+{
+  "name": "fade",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/sdk"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/web",
+    "lint": "npm run lint -w apps/web"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@fontsource-variable/archivo": "^5.3.0",
+    "@types/node": "^26.6.11",
+    "puppeteer-core": "^26.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "jito-ts": {
+      "@solana/web3.js": "^1.99.0"
+    }
+  }
+}

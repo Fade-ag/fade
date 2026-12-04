@@ -1,0 +1,14 @@
+node_modules
+**/node_modules
+.keys
+**/.env
+**/.env.*
+!**/.env.example
+**/.next
+packages/contracts/target
+packages/contracts/.anchor
+packages/contracts/test-ledger
+docs/qa
+*.log
+.DS_Store
+media

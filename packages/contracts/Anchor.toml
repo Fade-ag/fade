@@ -1,0 +1,31 @@
+# `anchor test` runs the LiteSVM Rust tests (programs/fade/tests) against the
+# freshly built target/deploy/fade.so. No local validator and no TS harness.
+skip_local_validator = true
+
+[toolchain]
+anchor_version = "1.2.2"
+solana_version = "4.1.2"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+fade = "5t74xafsmNBxRch5pczSey9HvBfD3Qu9qsV3c2e9fbQo"
+
+[programs.devnet]
+fade = "5t74xafsmNBxRch5pczSey9HvBfD3Qu9qsV3c2e9fbQo"
+
+[programs.mainnet]
+fade = "5t74xafsmNBxRch5pczSey9HvBfD3Qu9qsV3c2e9fbQo"
+
+[provider]
+cluster = "localnet"
+wallet = "../../.keys/deployer.json"
+
+[scripts]
+test = "cargo test --locked -- --test-threads=4"
+
+[hooks]
+# Copy the IDL + TS type into packages/sdk/src/idl after every build.
+post-build = "bash ../../scripts/sync-idl.sh"

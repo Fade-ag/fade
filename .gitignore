@@ -1,0 +1,32 @@
+node_modules/
+.next/
+out/
+dist/
+target/
+.anchor/
+test-ledger/
+packages/contracts/.localnet-ledger/
+.keys/
+.env
+.env.*
+!.env.example
+.vercel/
+.DS_Store
+*.log
+.turbo/
+coverage/
+.vercel
+.env*
+
+# trailer renders (scripts stay tracked)
+media/trailer/raw/
+media/trailer/cache/
+
+# Kept out of the public repo: marketing, videos, internal docs
+/Fade/
+/media/
+/fade-gtm-agent/
+/docs/approvals/
+/docs/qa/
+/docs/CONTRACT.md
+!.env.example
