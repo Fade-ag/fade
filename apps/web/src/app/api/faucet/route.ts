@@ -15,14 +15,14 @@ import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { faucetKeypair, parsePubkey, sendIxs, solanaConnection, usdcMint } from "@/lib/server/solana";
 
 const USDC_AMOUNT = 1_000;
-const SOL_TOPUP = 0.05;
-const SOL_MIN = 0.02;
+const SOL_TOPUP = 0.02;
+const SOL_MIN = 0.01;
 /** Faucet must keep enough for the top-up, an ATA's rent and fees. */
 const FAUCET_MIN_LAMPORTS = Math.round((SOL_TOPUP + 0.01) * LAMPORTS_PER_SOL);
 
 const Body = z.object({ wallet: z.string().trim().min(32).max(44) });
 
-/** POST /api/faucet {wallet} -> {signature, usdc, sol}. Devnet only: 1,000 tUSDC (+0.05 SOL if < 0.02). */
+/** POST /api/faucet {wallet} -> {signature, usdc, sol}. Devnet only: 1,000 tUSDC (+0.02 SOL if < 0.01). */
 export const POST = route("faucet", async (req: Request) => {
   if (!isDevnet()) throw new HttpError(403, "faucet is devnet only");
   const { wallet } = await parseBody(req, Body, 1024);

@@ -1,7 +1,9 @@
-// Idempotent devnet setup: tUSDC mint, treasury USDC ATA, initialize_config, keeper SOL,
-// then deployments/devnet.json (public addresses only).
+// Idempotent devnet setup: tUSDC mint, treasury USDC ATA, initialize_config, keeper and faucet SOL,
+// the admin handover to .keys/admin.json (devnet, if that file exists), then deployments/devnet.json
+// (public addresses only).
 //   npx tsx scripts/init-devnet.ts            (from ~/fade, after scripts/deploy-devnet.sh)
 // FADE_CLUSTER=localnet does the same against the local validator (scripts/localnet-setup.ts calls initCluster).
+import { existsSync } from "node:fs";
 import { Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram } from "@solana/web3.js";
 import {
   MINT_SIZE,
@@ -14,6 +16,7 @@ import {
   FADE_PROGRAM_ID,
   USDC_DECIMALS,
   buildInitializeConfigIx,
+  buildUpdateConfigIx,
   configPda,
   fetchConfig,
   toBaseUnits,
@@ -23,6 +26,7 @@ import {
   CLUSTER,
   RPC_URL,
   connection,
+  keyPath,
   loadKeypair,
   readDeployment,
   run,
@@ -41,7 +45,11 @@ const CONFIG = {
   // from the sponsored feeds without a Hermes key. Mainnet uses true (scripts/init-mainnet.ts).
   uniquePrice: false,
 };
-const KEEPER_TARGET_SOL = 0.5;
+// Override with KEEPER_SOL / FAUCET_SOL when the deployer is short (each wallet is topped up to its target).
+const KEEPER_TARGET_SOL = Number(process.env.KEEPER_SOL ?? 0.5);
+const FAUCET_TARGET_SOL = Number(process.env.FAUCET_SOL ?? 0.3);
+/** Funding never takes the deployer (admin + upgrade authority) below this. */
+const DEPLOYER_RESERVE_SOL = 0.02;
 
 /** Mint, treasury ATA, config, keeper SOL; writes and returns deployments/<cluster>.json. */
 export async function initCluster(): Promise<Deployment> {
@@ -135,18 +143,53 @@ export async function initCluster(): Promise<Deployment> {
     );
   }
 
-  // 4. Keeper SOL for settle/void fees.
-  const keeperBal = await conn.getBalance(keeper.publicKey);
-  if (keeperBal < (KEEPER_TARGET_SOL / 2) * LAMPORTS_PER_SOL) {
-    const lamports = Math.round(KEEPER_TARGET_SOL * LAMPORTS_PER_SOL) - keeperBal;
-    await send(
-      conn,
-      `fund keeper ${(lamports / LAMPORTS_PER_SOL).toFixed(3)} SOL`,
-      [SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: keeper.publicKey, lamports })],
-      deployer,
-    );
+  // 4. SOL for the keeper (creates and settles battles) and the faucet (judges' token accounts and SOL
+  // top-ups): each up to its target, never taking the deployer under DEPLOYER_RESERVE_SOL.
+  for (const [name, wallet, target] of [
+    ["keeper", keeper.publicKey, KEEPER_TARGET_SOL],
+    ["faucet", faucet.publicKey, FAUCET_TARGET_SOL],
+  ] as const) {
+    const bal = await conn.getBalance(wallet);
+    if (bal < (target / 2) * LAMPORTS_PER_SOL) {
+      const spare = (await conn.getBalance(deployer.publicKey)) - Math.round(DEPLOYER_RESERVE_SOL * LAMPORTS_PER_SOL);
+      const lamports = Math.min(Math.round(target * LAMPORTS_PER_SOL) - bal, spare);
+      if (lamports >= 0.01 * LAMPORTS_PER_SOL) {
+        await send(
+          conn,
+          `fund ${name} ${(lamports / LAMPORTS_PER_SOL).toFixed(3)} SOL`,
+          [SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: wallet, lamports })],
+          deployer,
+        );
+      } else {
+        console.log(`  ${name} not funded: the deployer has no spare SOL. Send ${wallet.toBase58()} devnet SOL, then rerun.`);
+      }
+    }
+    console.log(`${name} ${wallet.toBase58()} ${((await conn.getBalance(wallet)) / LAMPORTS_PER_SOL).toFixed(3)} SOL`);
   }
-  console.log(`keeper ${keeper.publicKey.toBase58()} ${((await conn.getBalance(keeper.publicKey)) / LAMPORTS_PER_SOL).toFixed(3)} SOL`);
+
+  // 5. Devnet: the web server signs set_kol_wallet with the config admin. Hand that role to its own key so
+  // the deployer, which is also the upgrade authority, never goes to Vercel.
+  if (CLUSTER === "devnet" && existsSync(keyPath("admin"))) {
+    const admin = loadKeypair("admin");
+    if ((await fetchConfig(conn))?.admin.equals(deployer.publicKey)) {
+      await send(
+        conn,
+        "update_config (admin handover)",
+        [buildUpdateConfigIx({ admin: deployer.publicKey, changes: { admin: admin.publicKey } })],
+        deployer,
+      );
+    }
+    const spare = (await conn.getBalance(deployer.publicKey)) - Math.round(DEPLOYER_RESERVE_SOL * LAMPORTS_PER_SOL);
+    if ((await conn.getBalance(admin.publicKey)) < 0.005 * LAMPORTS_PER_SOL && spare >= 0.01 * LAMPORTS_PER_SOL) {
+      await send(
+        conn,
+        "fund admin 0.010 SOL",
+        [SystemProgram.transfer({ fromPubkey: deployer.publicKey, toPubkey: admin.publicKey, lamports: 0.01 * LAMPORTS_PER_SOL })],
+        deployer,
+      );
+    }
+    console.log(`admin ${admin.publicKey.toBase58()} ${((await conn.getBalance(admin.publicKey)) / LAMPORTS_PER_SOL).toFixed(3)} SOL`);
+  }
 
   // Record what is onchain (admin/treasury may have been changed via update_config).
   const config = await fetchConfig(conn);

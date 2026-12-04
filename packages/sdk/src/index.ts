@@ -7,6 +7,7 @@ export {
   PYTH_PUSH_ORACLE_PROGRAM_ID,
   USDC_DECIMALS,
   MAINNET_USDC_MINT,
+  MAINNET_GENESIS_HASH,
   ENV_USDC_MINT,
   SOLANA_CLUSTER,
   FEEDS,
@@ -88,6 +89,19 @@ export type { CreateBattleArgs, UpdateConfigFields } from "./instructions";
 
 export { sendAndConfirmIxs, sendSignedAndConfirm, parseFadeError, TxFailedError } from "./tx";
 export type { TxSigner, SignTransactionFn, SendOptions } from "./tx";
+
+export {
+  ROLLING_ASSETS,
+  ROLLING_LOCK_SECS,
+  ROLLING_TEST_MAX_SECS,
+  ROLLING_MAX_PRICE_AGE_SECS,
+  rollingWindow,
+  rollingTarget,
+  rollingTitle,
+  isRollingTest,
+  etClock,
+} from "./rolling";
+export type { RollingAsset } from "./rolling";
 
 export { settleBattle, decodePriceUpdateV2, KeeperError } from "./keeper";
 export type { SettleBattleOptions, SettleBattleResult, SettleMode, PriceUpdateV2, KeeperErrorCode } from "./keeper";

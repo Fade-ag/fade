@@ -49,6 +49,9 @@ export const MAINNET_USDC_MINT = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4w
 /** NEXT_PUBLIC_USDC_MINT if set, else null (builders then read the mint from the onchain config). */
 export const ENV_USDC_MINT: PublicKey | null = envKey("NEXT_PUBLIC_USDC_MINT", envUsdcMint());
 
+/** getGenesisHash() on mainnet-beta: guards that must never create real-money state check the RPC against it. */
+export const MAINNET_GENESIS_HASH = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+
 export type Cluster = "devnet" | "mainnet-beta" | "localnet";
 export const SOLANA_CLUSTER: Cluster = (() => {
   const c = envCluster();

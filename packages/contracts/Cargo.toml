@@ -12,6 +12,8 @@ rust-version = "1.89.0"
 overflow-checks = true
 lto = "fat"
 codegen-units = 1
+# Smallest binary (379 KB vs 401 KB at opt-level 3): rent for the programdata account scales with it.
+opt-level = "z"
 [profile.release.build-override]
 opt-level = 3
 incremental = false

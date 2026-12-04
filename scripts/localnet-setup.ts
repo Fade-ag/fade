@@ -1,7 +1,8 @@
 // Seeds the local chain (scripts/localnet.sh must be running):
 //   1. init in window mode -> deployments/localnet.json (initCluster from scripts/init-devnet.ts)
 //   2. 4 test wallets (.keys/localnet-bettor-{1..4}.json): SOL from the deployer, tUSDC from the faucet
-//   3. 6 battles on BTC, SOL, ETH, HYPE, DOGE, targets near the live Hermes price, expiries 4 min to 24 h,
+//   3. 6 battles on BTC, SOL, ETH, HYPE, DOGE (KOL_SPECS in localnet-lib.ts, also seeded on devnet by
+//      scripts/seed-devnet.ts), targets near the live Hermes price, expiries 4 min to 24 h,
 //      bets on both sides (some >= $500), each tx mirrored to Supabase like the backend sync, with a
 //      fictional KOL handle + call
 //   FADE_CLUSTER=localnet npx tsx scripts/localnet-setup.ts          (from ~/fade)
@@ -11,7 +12,6 @@ import { LAMPORTS_PER_SOL, PublicKey, SystemProgram, type Connection, type Keypa
 import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction } from "@solana/spl-token";
 import {
   ASSETS,
-  FEEDS,
   buildCreateBattleIxs,
   buildPlaceBetIxs,
   fetchAllBattles,
@@ -20,18 +20,20 @@ import {
   formatUsd,
   generateSlug,
   getChainTime,
-  priceToNumber,
   toBaseUnits,
   usdcAta,
-  type Asset,
-  type Direction,
   type Side,
 } from "../packages/sdk/src/index";
 import { connection, hermesConfig, loadKeypair, run, send, tokenBalance } from "./common";
 import { initCluster } from "./init-devnet";
 import {
+  KOL_SPECS,
   assertLocalnet,
+  fmtTarget,
+  hermesSpot,
   insertBets,
+  kolMeta,
+  kolTarget,
   localBettors,
   supabaseDb,
   upsertBattle,
@@ -39,41 +41,11 @@ import {
   usdcString,
   type BattleMeta,
   type Db,
+  type KolSpec,
 } from "./localnet-lib";
 
 const SOL_PER_WALLET = 2;
 const USDC_PER_WALLET = 5_000;
-
-interface Spec {
-  asset: Asset;
-  direction: Direction;
-  /** Target = live price x (1 + move), 4 significant digits. */
-  move: number;
-  secs: number;
-  when: string;
-  kol: string;
-  reason: string;
-  /** Bettor index (0-3) that creates the battle, and its seed bet. */
-  creator: number;
-  seed: [Side, number];
-  bets: [number, Side, number][];
-}
-
-// Fictional KOL handles (no real accounts intended). The 4-minute ETH battle is the one to settle first.
-const SPECS: Spec[] = [
-  { asset: "ETH", direction: "above", move: 0, secs: 240, when: "in 4 minutes", kol: "quartzwhale_77", reason: "Bids keep stepping up.",
-    creator: 0, seed: ["ride", 50], bets: [[1, "fade", 120], [2, "ride", 35], [3, "fade", 600]] },
-  { asset: "BTC", direction: "above", move: 0.003, secs: 45 * 60, when: "within the hour", kol: "deltafennec", reason: "Shorts are crowded.",
-    creator: 1, seed: ["ride", 100], bets: [[0, "fade", 250], [2, "ride", 750], [3, "fade", 40]] },
-  { asset: "SOL", direction: "above", move: 0.01, secs: 2 * 3600, when: "in 2 hours", kol: "moth_on_chart", reason: "Onchain volume is back.",
-    creator: 2, seed: ["ride", 60], bets: [[3, "ride", 90], [0, "fade", 1200], [1, "fade", 30]] },
-  { asset: "HYPE", direction: "above", move: 0.025, secs: 6 * 3600, when: "in 6 hours", kol: "basaltbull_9", reason: "Buybacks soak up every dip.",
-    creator: 3, seed: ["ride", 75], bets: [[0, "ride", 20], [1, "fade", 55], [2, "fade", 15]] },
-  { asset: "DOGE", direction: "below", move: -0.02, secs: 12 * 3600, when: "in 12 hours", kol: "nimbuspleb", reason: "The breakout failed twice.",
-    creator: 0, seed: ["ride", 40], bets: [[1, "ride", 500], [2, "fade", 80], [3, "fade", 25]] },
-  { asset: "BTC", direction: "below", move: -0.015, secs: 24 * 3600, when: "by this time tomorrow", kol: "orbit_otter_x", reason: "Funding is too hot to hold.",
-    creator: 1, seed: ["ride", 30], bets: [[2, "fade", 45], [3, "ride", 65], [0, "fade", 10]] },
-];
 
 /** One more bet per open battle (soonest first) for --bets; the first is big enough for a gold alert. */
 const LIVE_ROUND: [Side, number][] = [["fade", 650], ["ride", 40], ["ride", 120], ["fade", 25]];
@@ -101,7 +73,7 @@ run(async () => {
   console.log(`\nspot (Hermes): ${ASSETS.map((a) => `${a} ${formatUsd(spot[a], spot[a] < 1 ? 5 : 2)}`).join("  ")}`);
 
   const seeded: string[] = [];
-  for (const spec of SPECS) seeded.push(await seedBattle(conn, db, mint, bettors, spec, spot[spec.asset]));
+  for (const spec of KOL_SPECS) seeded.push(await seedBattle(conn, db, mint, bettors, spec, spot[spec.asset]));
 
   console.log("\nbattles (soonest expiry first):");
   for (const line of seeded) console.log(`  ${line}`);
@@ -143,40 +115,18 @@ async function fund(conn: Connection, mint: PublicKey, bettors: Keypair[]): Prom
   }
 }
 
-/** Latest Hermes price per asset (the key is sent as a Bearer token, never printed). */
-async function hermesSpot(hermes: { endpoint: string; apiKey: string }): Promise<Record<Asset, number>> {
-  const ids = ASSETS.map((a) => `ids[]=${FEEDS[a].feedId}`).join("&");
-  const res = await fetch(`${hermes.endpoint.replace(/\/+$/, "")}/v2/updates/price/latest?${ids}&parsed=true`, {
-    headers: { Authorization: `Bearer ${hermes.apiKey}` },
-  });
-  if (!res.ok) throw new Error(`Hermes ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  const body = (await res.json()) as { parsed?: { id: string; price: { price: string; expo: number } }[] };
-  const out = {} as Record<Asset, number>;
-  for (const a of ASSETS) {
-    const p = body.parsed?.find((x) => `0x${x.id.replace(/^0x/, "").toLowerCase()}` === FEEDS[a].feedId);
-    if (!p) throw new Error(`Hermes returned no ${a} price`);
-    out[a] = priceToNumber(BigInt(p.price.price), p.price.expo);
-  }
-  return out;
-}
-
-const fmtTarget = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 8 });
-
 async function seedBattle(
   conn: Connection,
   db: Db,
   mint: PublicKey,
   bettors: Keypair[],
-  spec: Spec,
+  spec: KolSpec,
   spot: number,
 ): Promise<string> {
-  const target = Number((spot * (1 + spec.move)).toPrecision(4));
+  const target = kolTarget(spot, spec.move);
   const slug = generateSlug();
   const creator = bettors[spec.creator];
-  const meta: BattleMeta = {
-    kol_handle: spec.kol,
-    call_text: `${spec.asset} ${spec.direction === "above" ? "over" : "under"} $${fmtTarget(target)} ${spec.when}. ${spec.reason}`,
-  };
+  const meta = kolMeta(spec, target, spec.when);
   console.log(`\n${slug}: ${spec.asset} ${spec.direction} $${fmtTarget(target)}, ${spec.secs}s, @${spec.kol}`);
 
   const [seedSide, seedUsd] = spec.seed;

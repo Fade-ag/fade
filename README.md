@@ -16,6 +16,32 @@ Built during the Solana Perps and Prediction Markets hackathon. Test networks an
 - The KOL's 2.5% waits in the battle vault until the KOL logs in with X and proves the handle. Only then is their wallet set and the fee claimable. Battle creators can never set it.
 - Fees, the settle window and the void grace are copied into each battle at creation, so a config change never touches an open battle. The program caps total fees at 10%.
 
+## How it fits together
+
+```mermaid
+flowchart LR
+  phone["Phone browser<br/>Privy login, embedded Solana wallet"]
+  app["Next.js on Vercel<br/>feed, battle pages, API routes"]
+  program["fade program<br/>one PDA vault per battle"]
+  db[("Supabase<br/>Postgres, Realtime, pg_cron")]
+  pyth["Pyth<br/>sponsored PriceUpdateV2 feeds"]
+  hermes["Pyth Hermes"]
+  helius["Helius<br/>RPC, DAS"]
+
+  phone -->|"signs place_bet, claim_payout"| program
+  phone <-->|"feed, odds, chat"| app
+  app <--> db
+  db -->|"every minute: /api/keeper/settle"| app
+  app -->|"settle_battle or void_battle"| program
+  pyth -->|"price at expiry"| app
+  hermes -.->|"fallback update"| app
+  app --> helius
+```
+
+- Stakes go from the bettor's wallet straight into the battle's vault, a PDA the program controls. The app never holds funds.
+- Every minute pg_cron calls the keeper route. It settles each expired battle with Pyth's sponsored `PriceUpdateV2` account, or posts a Hermes update when the sponsored feed has already moved past the settle window. `settle_battle` and `void_battle` are permissionless, so anyone can run the same keeper.
+- Supabase holds what the feed needs on top of the chain: battle metadata, bets, chat and KOL records, with Realtime pushing new odds and messages to every open phone.
+
 ## Program
 
 Anchor program `fade`, ID `5t74xafsmNBxRch5pczSey9HvBfD3Qu9qsV3c2e9fbQo`.
@@ -57,9 +83,34 @@ FADE_CLUSTER=localnet npx tsx scripts/rolling-markets.ts --loop      # hourly SO
 npm run dev -w apps/web -- -p 3100
 ```
 
+## Tests
+
+55 program tests load the compiled `fade.so` into [LiteSVM](https://github.com/LiteSVM/litesvm) and drive it with real transactions:
+
+| Area | Tests | Covers |
+| --- | --- | --- |
+| Settle | 17 | before expiry, wrong feed, publish-time window, partial verification, fake price account, wrong treasury, above and below outcomes, mixed exponents, exact tie, double settle, one-sided pools, first-update-after-expiry rule, price-rule changes ignored by open battles |
+| Config | 9 | admin only, upgrade-authority init, fee cap, 6-decimal mint, admin handover |
+| Create | 8 | slug rules, close and expiry ordering, duration bounds, duplicates, paused, creators can't set the KOL |
+| Bets | 8 | both sides, minimum bet, after close, wrong mint, someone else's token account, paused, insufficient funds |
+| Claims | 7 | double claim, losers, foreign token accounts, KOL fees before settle and by non-KOLs, `set_kol_wallet` admin only and once |
+| Math | 4 | exact multi-user payouts, rake split, rake cap returns the exact stake, fee changes ignored by open battles |
+| Voiding | 2 | one-sided pool refunds, grace-period void refunds everyone |
+
+```bash
+cd packages/contracts
+anchor build
+cargo test --locked -- --test-threads=4
+```
+
 ## Status
 
-The full loop runs end to end on a local validator: create, bet, settle, claim and void, with the keeper and the rolling markets. The validator clones the Pyth receiver and Wormhole programs from devnet, so settlement verifies real Pyth price updates on-chain. Devnet deploy and init: `scripts/deploy-devnet.sh`, `scripts/init-devnet.ts`.
+Live on Solana devnet at **https://fade-ag.vercel.app**, with test USDC only.
+
+- Program [`5t74xafsmNBxRch5pczSey9HvBfD3Qu9qsV3c2e9fbQo`](https://explorer.solana.com/address/5t74xafsmNBxRch5pczSey9HvBfD3Qu9qsV3c2e9fbQo?cluster=devnet). The mint, config, treasury and bot wallets are listed in `deployments/devnet.json`.
+- pg_cron calls the keeper every minute to settle expired battles. It also opens the next 1H BLITZ market on SOL, BTC and ETH before the current one locks.
+- `scripts/live-smoke.ts` runs a judge's path against the live site: the faucet, a bet on each side, and the claim after the keeper settles.
+- The same loop runs on a local validator that clones the Pyth receiver and Wormhole programs from devnet (`scripts/localnet.sh`), so local settlement verifies real Pyth price updates too.
 
 ## Built with
 

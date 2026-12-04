@@ -31,3 +31,6 @@ media/longform/cache/
 *.wav
 
 !.env.example
+
+# Local database backups (never committed)
+/backups/

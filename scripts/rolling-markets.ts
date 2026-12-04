@@ -8,6 +8,7 @@
 // unless its USDC or SOL is under the floor. The settle bot settles at expiry with Pyth's price
 // (scripts/localnet-keeper.ts here, /api/keeper/settle on devnet); each pass here claims what the house is owed.
 // Rows go to Supabase with battle_type ROLLING (1H BLITZ badge; LIVE lists them after the KOL battles).
+// Deployed devnet needs no terminal: pg_cron calls /api/cron/rolling every 5 min (hourly spawns only, no seeding or claims).
 //
 //   FADE_CLUSTER=localnet npx tsx scripts/rolling-markets.ts                 one pass (from ~/fade)
 //   FADE_CLUSTER=localnet npx tsx scripts/rolling-markets.ts --loop          a pass every 60 s; Ctrl-C stops
@@ -31,9 +32,14 @@ import { Keypair, LAMPORTS_PER_SOL, SystemProgram, type Connection, type PublicK
 import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction } from "@solana/spl-token";
 import {
   FEEDS,
+  ROLLING_ASSETS,
+  ROLLING_LOCK_SECS,
+  ROLLING_MAX_PRICE_AGE_SECS,
+  ROLLING_TEST_MAX_SECS,
   buildClaimPayoutIxs,
   buildCreateBattleIxs,
   buildPlaceBetIxs,
+  etClock,
   fetchAllBattles,
   fetchBattle,
   fetchConfig,
@@ -43,37 +49,25 @@ import {
   formatUsd,
   generateSlug,
   getChainTime,
+  isRollingTest,
   priceToNumber,
+  rollingTarget,
+  rollingTitle,
+  rollingWindow,
   toBaseUnits,
   usdcAta,
-  type Asset,
   type BattleAccount,
+  type RollingAsset,
   type Side,
 } from "../packages/sdk/src/index";
 import { CLUSTER, connection, hermesConfig, keyPath, loadKeypair, loadKeypairFile, run, send, sleep, tokenBalance, webEnvLocal } from "./common";
 import { getRows, insertBets, markClaimed, supabaseDb, upsertBattle, upsertHouseWallet, upsertPositions, usdcString, type BattleMeta, type Db } from "./localnet-lib";
 
-// TODO(NVDA): add NVDA during US market hours once (1) our Pyth key is entitled to Equity.US.NVDA/USD (the trial
-// key is not), (2) NVDA is a battle asset (FEEDS in packages/sdk, the battles.asset check, the web's Asset type),
-// and (3) spawns are gated to Mon-Fri 9:30-16:00 ET minus exchange holidays, with expiry inside the session.
-const ROLLING_ASSETS = ["SOL", "BTC", "ETH"] as const satisfies readonly Asset[];
-type RollingAsset = (typeof ROLLING_ASSETS)[number];
-/** Clean target steps: SOL $68.50, BTC $52,100, ETH $1,605. */
-const TICK: Record<RollingAsset, number> = { SOL: 0.5, BTC: 50, ETH: 5 };
-
-const HOUR = 3600;
-/** Bets lock this long before expiry. */
-const LOCK_SECS = 600;
-/** Expiry is the first full hour at least this far out: a cold start gets 40-90 min, then 70 (60 of betting). */
-const MIN_LEAD_SECS = 30 * 60;
-/** Battles shorter than this are --minutes test windows. */
-const TEST_MAX_SECS = 30 * 60;
+// Window, target tick and title rules live in packages/sdk/src/rolling.ts (shared with /api/cron/rolling).
+// Hourly: a cold start gets 40-90 min, then 70 (60 of betting).
 /** Spawn the next window when the current one locks within a loop tick, so there is no gap. */
 const SPAWN_AHEAD_SECS = 60;
-/** Never set a target from a Hermes price older than this. */
-const MAX_PRICE_AGE_SECS = 60;
 const LOOP_MS = 60_000;
-const ET = "America/New_York";
 
 // localnet house wallet funding (deployer SOL, faucet-minted tUSDC, as scripts/localnet-setup.ts does)
 const HOUSE_SOL = 2;
@@ -115,8 +109,8 @@ run(async () => {
   if (!db) console.warn("Supabase not configured: chain only, the LIVE feed won't list these battles");
 
   const minutes = opt("--minutes") === undefined ? null : Number(opt("--minutes"));
-  if (minutes !== null && !(minutes >= 2 && minutes * 60 < TEST_MAX_SECS)) {
-    throw new Error(`--minutes must be 2 to ${TEST_MAX_SECS / 60 - 1}`);
+  if (minutes !== null && !(minutes >= 2 && minutes * 60 < ROLLING_TEST_MAX_SECS)) {
+    throw new Error(`--minutes must be 2 to ${ROLLING_TEST_MAX_SECS / 60 - 1}`);
   }
   const assets = (opt("--assets")?.split(",").map((a) => a.trim().toUpperCase()) ?? [...ROLLING_ASSETS]) as RollingAsset[];
   for (const a of assets) {
@@ -182,7 +176,7 @@ async function pass(ctx: Ctx): Promise<void> {
 
   // This mode's battles only: test windows never stand in for the hourly ones, or the reverse.
   // Test windows wait for the lock (no overlap to read through); hourly ones spawn a tick ahead (no gap).
-  const mode = ours.filter((b) => isTest(b) === (ctx.minutes !== null));
+  const mode = ours.filter((b) => isRollingTest(b) === (ctx.minutes !== null));
   const ahead = ctx.minutes !== null ? 0 : SPAWN_AHEAD_SECS;
   const due = ctx.assets.filter((a) => !mode.some((b) => b.asset === a && b.status === "open" && b.closeTs > now + ahead));
   let spawned = 0;
@@ -195,7 +189,7 @@ async function pass(ctx: Ctx): Promise<void> {
         console.warn(`  ${asset}: no Hermes price, skipped`);
         continue;
       }
-      if (wall - p.publishTime > MAX_PRICE_AGE_SECS) {
+      if (wall - p.publishTime > ROLLING_MAX_PRICE_AGE_SECS) {
         console.warn(`  ${asset}: Hermes price is ${wall - p.publishTime}s old, skipped`);
         continue;
       }
@@ -212,31 +206,24 @@ async function pass(ctx: Ctx): Promise<void> {
   const after = spawned ? (await fetchAllBattles(conn, { creator: ctx.creator.publicKey, status: "open" })) : open;
   const t = await getChainTime(conn);
   const lines = after
-    .filter((b) => isTest(b) === (ctx.minutes !== null))
+    .filter((b) => isRollingTest(b) === (ctx.minutes !== null))
     .sort((a, b) => a.expiryTs - b.expiryTs)
     .map((b) => `${b.slug} ${b.asset} ${b.closeTs > t ? `bets ${b.closeTs - t}s` : "locked"} exp ${b.expiryTs - t}s pot ${formatUsd(b.ridePool + b.fadePool)}`);
   console.log(`\npass ${new Date().toISOString()}: ${spawned} spawned, ${claims} house claims${lines.length ? `\n  ${lines.join("\n  ")}` : ""}`);
 }
 
-const isTest = (b: BattleAccount) => b.expiryTs - b.createdTs < TEST_MAX_SECS;
-
-function hourlyWindow(now: number): { expiry: number; close: number } {
-  const expiry = Math.ceil((now + MIN_LEAD_SECS) / HOUR) * HOUR;
-  return { expiry, close: expiry - LOCK_SECS };
-}
-
 function testWindow(now: number, minutes: number): { expiry: number; close: number } {
   const secs = Math.round(minutes * 60);
   const expiry = now + secs;
-  return { expiry, close: expiry - Math.min(LOCK_SECS, Math.max(30, Math.floor(secs / 3))) };
+  return { expiry, close: expiry - Math.min(ROLLING_LOCK_SECS, Math.max(30, Math.floor(secs / 3))) };
 }
 
 async function spawn(ctx: Ctx, asset: RollingAsset, spot: number, now: number): Promise<void> {
-  const w = ctx.minutes !== null ? testWindow(now, ctx.minutes) : hourlyWindow(now);
-  const target = cleanTarget(asset, spot);
+  const w = ctx.minutes !== null ? testWindow(now, ctx.minutes) : rollingWindow(now);
+  const target = rollingTarget(asset, spot);
   const slug = generateSlug();
-  const title = titleFor(asset, Number(target), w.expiry);
-  console.log(`\n${slug}: ${title}  (spot ${spot}, bets lock ${clock(w.close)} ET)`);
+  const title = rollingTitle(asset, Number(target), w.expiry);
+  console.log(`\n${slug}: ${title}  (spot ${spot}, bets lock ${etClock(w.close)} ET)`);
   await send(
     ctx.conn,
     `create ${asset} ${ctx.minutes !== null ? `${ctx.minutes}m test` : "1H BLITZ"}`,
@@ -264,7 +251,7 @@ async function spawn(ctx: Ctx, asset: RollingAsset, spot: number, now: number): 
 function rollingMeta(b: BattleAccount): BattleMeta {
   return {
     kol_handle: null,
-    call_text: titleFor(b.asset ?? "", priceToNumber(b.targetPrice, b.targetExpo), b.expiryTs),
+    call_text: rollingTitle(b.asset ?? "", priceToNumber(b.targetPrice, b.targetExpo), b.expiryTs),
     battle_type: "ROLLING",
   };
 }
@@ -284,7 +271,7 @@ async function mirrorMissing(ctx: Ctx, open: BattleAccount[]): Promise<void> {
   }
 }
 
-// ------------------------------------------------------------------ prices + titles
+// ------------------------------------------------------------------ prices
 
 /** Latest Hermes price per asset (the key is sent as a Bearer token, never printed). */
 async function hermesPrices(
@@ -304,24 +291,6 @@ async function hermesPrices(
   }
   return out;
 }
-
-/** Spot rounded to the asset's tick, as a decimal string for the SDK ("68.5", "52100"). */
-function cleanTarget(asset: RollingAsset, spot: number): string {
-  const tick = TICK[asset];
-  const decimals = (String(tick).split(".")[1] ?? "").length;
-  return (Math.round(spot / tick) * tick).toFixed(decimals);
-}
-
-/** "SOL over $68.50 by 9:00 PM ET" (US Eastern, like the reels' CLOSES 7:00 PM ET). */
-function titleFor(asset: string, target: number, expiryTs: number): string {
-  const tick = TICK[asset as RollingAsset] ?? 1;
-  const digits = tick < 1 ? 2 : 0;
-  const usd = target.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-  return `${asset} over $${usd} by ${clock(expiryTs)} ET`;
-}
-
-const clock = (unixSecs: number) =>
-  new Date(unixSecs * 1000).toLocaleTimeString("en-US", { timeZone: ET, hour: "numeric", minute: "2-digit" });
 
 // ------------------------------------------------------------------ house wallet
 

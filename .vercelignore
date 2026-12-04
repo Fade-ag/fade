@@ -1,14 +1,21 @@
-node_modules
+# Vercel CLI uploads ignore .gitignore, so this is an allowlist: only what the web build needs leaves the Mac.
+# Keypairs (.keys), the local ledger and Rust target (packages/contracts), renders (media), database
+# backups and private docs are never uploaded.
+/*
+!/package.json
+!/package-lock.json
+!/apps
+/apps/*
+!/apps/web
+!/packages
+/packages/*
+!/packages/sdk
+
 **/node_modules
-.keys
+**/.next
+**/.vercel
 **/.env
 **/.env.*
 !**/.env.example
-**/.next
-packages/contracts/target
-packages/contracts/.anchor
-packages/contracts/test-ledger
-docs/qa
-*.log
-.DS_Store
-media
+**/*.log
+**/.DS_Store

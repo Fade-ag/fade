@@ -1,0 +1,11 @@
+{
+  "cluster": "devnet",
+  "programId": "5t74xafsmNBxRch5pczSey9HvBfD3Qu9qsV3c2e9fbQo",
+  "config": "C2HwJDwFX3kK5eLKhoFmzz8DRyScFtV1tXpN8gt1n7dm",
+  "usdcMint": "CuYxdJD7aggysfL9pviEnG7qMjSdyaexZV2i5PPVp7LX",
+  "treasury": "9KLBc4QqbTdbFhr6jYoaebWcV2xRqQhEBjKydiwqz5fN",
+  "treasuryUsdcAta": "GXt8v4nkeVv6EbJLNsZkMEzFM2SyQuVxzrqSEoJe3kbn",
+  "admin": "5MHv9g5YhkYeDrgmMEZHNU8fhE72QZFgZeCUtdStptVi",
+  "faucet": "HBuTCgn278F6VJeRkN63m8symVsBKmhE5zHG3g42YKJd",
+  "keeper": "FCB3MW2vsemEJsHDaXKUnghuLejk7bihtq3GpAHoMztG"
+}

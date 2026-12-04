@@ -35,13 +35,14 @@ SO="$CONTRACTS/target/deploy/fade.so"
 SO_BYTES=$(wc -c < "$SO" | tr -d ' ')
 DEPLOYER_PK="$(solana-keygen pubkey "$DEPLOYER")"
 BAL=$(solana balance "$DEPLOYER_PK" --url "$RPC_URL" | awk '{print $1}')
-# First deploy holds a buffer + the programdata account (~2x rent of the .so) until the buffer closes,
-# plus the IDL metadata account.
-NEED=$(solana rent "$SO_BYTES" --url "$RPC_URL" | awk '/Rent-exempt minimum/ {printf "%.2f", $3 * 2 + 0.15}')
+# First deploy: the CLI funds a buffer with the programdata rent (.so + 45-byte header), and the loader
+# drains that buffer back to the payer before it creates the programdata account, so the peak is ~1x rent
+# plus the program account and ~400 write fees. The IDL upload afterwards is skipped if SOL runs short.
+NEED=$(solana rent "$((SO_BYTES + 45))" --url "$RPC_URL" | awk '/Rent-exempt minimum/ {printf "%.3f", $3 + 0.01}')
 echo "== program $PROGRAM_ID  (.so $SO_BYTES bytes)  deployer $DEPLOYER_PK  balance $BAL SOL  (first deploy needs ~$NEED SOL)"
 if awk "BEGIN{exit !($BAL < $NEED)}"; then
   if solana program show "$PROGRAM_ID" --url "$RPC_URL" --keypair "$DEPLOYER" >/dev/null 2>&1; then
-    echo "   program exists: an upgrade only needs a buffer (~half of that)"
+    echo "   program exists: an upgrade needs a buffer of about the same size, refunded when it closes"
   else
     die "deployer has $BAL SOL; needs ~$NEED SOL. Fund $DEPLOYER_PK (solana airdrop 2 $DEPLOYER_PK --url devnet)"
   fi
@@ -58,5 +59,10 @@ solana program deploy "$SO" \
 solana program show "$PROGRAM_ID" --url "$RPC_URL" --keypair "$DEPLOYER"
 
 # IDL on-chain (Program Metadata) so explorers can decode Battle/Config/Position accounts.
-RPC_URL="$RPC_URL" KEYPAIR="$DEPLOYER" bash "$ROOT/scripts/publish-idl.sh"
+LEFT=$(solana balance "$DEPLOYER_PK" --url "$RPC_URL" | awk '{print $1}')
+if awk "BEGIN{exit !($LEFT < 0.15)}"; then
+  echo "== skipping the IDL upload: deployer has $LEFT SOL. Run scripts/publish-idl.sh once it holds ~0.15 SOL."
+else
+  RPC_URL="$RPC_URL" KEYPAIR="$DEPLOYER" bash "$ROOT/scripts/publish-idl.sh"
+fi
 echo "== deployed. Next: npx tsx scripts/init-devnet.ts"
