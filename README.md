@@ -2,6 +2,8 @@
 
 Every Crypto Twitter price call becomes a market. Tap **RIDE** if the call is right, **FADE** if it's wrong. A Pyth price settles it on Solana, winners split the USDC pot, and the KOL's record updates: **PRINTED** or **GOT REKT**.
 
+![The FADE feed on a phone: a KOL battle and three 1H BLITZ markets, each with a live Pyth chart, the pot, odds and RIDE / FADE buttons](docs/screens/feed.png)
+
 Built during the Solana Perps and Prediction Markets hackathon. Test networks and test USDC only: no real money.
 
 ## How a battle works

@@ -21,12 +21,13 @@ coverage/
 # trailer renders (scripts stay tracked)
 media/trailer/raw/
 media/trailer/cache/
+media/longform/raw/
+media/longform/cache/
 
-# Kept out of the public repo: marketing, videos, internal docs
-/Fade/
-/media/
-/fade-gtm-agent/
-/docs/approvals/
-/docs/qa/
-/docs/CONTRACT.md
+# Videos stay out of git: finals go to YouTube, takes and renders stay local
+*.mp4
+*.mov
+*.webm
+*.wav
+
 !.env.example
