@@ -103,5 +103,8 @@ export {
 } from "./rolling";
 export type { RollingAsset } from "./rolling";
 
+export { KOL_CALLS, kolTarget, fmtTarget, kolWhen, kolCallText } from "./kol-calls";
+export type { KolCall } from "./kol-calls";
+
 export { settleBattle, decodePriceUpdateV2, KeeperError } from "./keeper";
 export type { SettleBattleOptions, SettleBattleResult, SettleMode, PriceUpdateV2, KeeperErrorCode } from "./keeper";

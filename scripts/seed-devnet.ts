@@ -21,6 +21,7 @@ import {
   fetchConfig,
   generateSlug,
   getChainTime,
+  kolWhen,
   type BattleAccount,
 } from "../packages/sdk/src/index";
 import { CLUSTER, RPC_URL, connection, hermesConfig, loadKeypair, run, send, sleep } from "./common";
@@ -73,7 +74,7 @@ run(async () => {
     const spread = count === 1 ? MIN_HOURS : Math.round(MIN_HOURS + ((MAX_HOURS - MIN_HOURS) * i) / (count - 1));
     const hours = spread >= 48 ? Math.round(spread / 24) * 24 : spread;
     const target = kolTarget(spot[spec.asset], spec.move);
-    const when = hours === 24 ? "by this time tomorrow" : hours >= 48 ? `in ${hours / 24} days` : `in ${hours} hours`;
+    const when = kolWhen(hours);
     return { spec, hours, target, meta: kolMeta(spec, target, when) };
   });
 

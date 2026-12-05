@@ -111,6 +111,7 @@ Live on Solana devnet at **https://fade-ag.vercel.app**, with test USDC only.
 
 - Program [`5t74xafsmNBxRch5pczSey9HvBfD3Qu9qsV3c2e9fbQo`](https://explorer.solana.com/address/5t74xafsmNBxRch5pczSey9HvBfD3Qu9qsV3c2e9fbQo?cluster=devnet). The mint, config, treasury and bot wallets are listed in `deployments/devnet.json`.
 - pg_cron calls the keeper every minute to settle expired battles. It also opens the next 1H BLITZ market on SOL, BTC and ETH before the current one locks.
+- A five-minute upkeep job (`/api/cron/upkeep`) keeps six KOL battles taking bets and shares devnet SOL between the faucet, keeper and admin wallets, so the demo runs with nobody at a terminal.
 - `scripts/live-smoke.ts` runs a judge's path against the live site: the faucet, a bet on each side, and the claim after the keeper settles.
 - The same loop runs on a local validator that clones the Pyth receiver and Wormhole programs from devnet (`scripts/localnet.sh`), so local settlement verifies real Pyth price updates too.
 

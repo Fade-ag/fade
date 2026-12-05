@@ -8,11 +8,13 @@ import { Keypair } from "@solana/web3.js";
 import {
   ASSETS,
   FEEDS,
+  KOL_CALLS,
   USDC_DECIMALS,
+  kolCallText,
   priceToNumber,
   type Asset,
   type BattleAccount,
-  type Direction,
+  type KolCall,
   type PositionAccount,
   type Side,
 } from "../packages/sdk/src/index";
@@ -47,48 +49,32 @@ export function localBettors(create = false): Keypair[] {
 
 // ------------------------------------------------------------------ fictional KOL battles
 
-export interface KolSpec {
-  asset: Asset;
-  direction: Direction;
-  /** Target = live price x (1 + move), 4 significant digits. */
-  move: number;
+/** A call from KOL_CALLS (packages/sdk/src/kol-calls.ts) plus its localnet timer, creator and bets. */
+export interface KolSpec extends KolCall {
   /** Localnet timer, and its wording in the call. */
   secs: number;
   when: string;
-  kol: string;
-  reason: string;
   /** Localnet: bettor index (0-3) that creates the battle, and its seed bet. */
   creator: number;
   seed: [Side, number];
   bets: [number, Side, number][];
 }
 
-// Fictional KOL handles (no real accounts intended). The 4-minute ETH battle is the one to settle first on localnet.
+// Same order as KOL_CALLS. The 4-minute ETH battle is the one to settle first on localnet.
 export const KOL_SPECS: KolSpec[] = [
-  { asset: "ETH", direction: "above", move: 0, secs: 240, when: "in 4 minutes", kol: "quartzwhale_77", reason: "Bids keep stepping up.",
-    creator: 0, seed: ["ride", 50], bets: [[1, "fade", 120], [2, "ride", 35], [3, "fade", 600]] },
-  { asset: "BTC", direction: "above", move: 0.003, secs: 45 * 60, when: "within the hour", kol: "deltafennec", reason: "Shorts are crowded.",
-    creator: 1, seed: ["ride", 100], bets: [[0, "fade", 250], [2, "ride", 750], [3, "fade", 40]] },
-  { asset: "SOL", direction: "above", move: 0.01, secs: 2 * 3600, when: "in 2 hours", kol: "moth_on_chart", reason: "Onchain volume is back.",
-    creator: 2, seed: ["ride", 60], bets: [[3, "ride", 90], [0, "fade", 1200], [1, "fade", 30]] },
-  { asset: "HYPE", direction: "above", move: 0.025, secs: 6 * 3600, when: "in 6 hours", kol: "basaltbull_9", reason: "Buybacks soak up every dip.",
-    creator: 3, seed: ["ride", 75], bets: [[0, "ride", 20], [1, "fade", 55], [2, "fade", 15]] },
-  { asset: "DOGE", direction: "below", move: -0.02, secs: 12 * 3600, when: "in 12 hours", kol: "nimbuspleb", reason: "The breakout failed twice.",
-    creator: 0, seed: ["ride", 40], bets: [[1, "ride", 500], [2, "fade", 80], [3, "fade", 25]] },
-  { asset: "BTC", direction: "below", move: -0.015, secs: 24 * 3600, when: "by this time tomorrow", kol: "orbit_otter_x", reason: "Funding is too hot to hold.",
-    creator: 1, seed: ["ride", 30], bets: [[2, "fade", 45], [3, "ride", 65], [0, "fade", 10]] },
+  { ...KOL_CALLS[0], secs: 240, when: "in 4 minutes", creator: 0, seed: ["ride", 50], bets: [[1, "fade", 120], [2, "ride", 35], [3, "fade", 600]] },
+  { ...KOL_CALLS[1], secs: 45 * 60, when: "within the hour", creator: 1, seed: ["ride", 100], bets: [[0, "fade", 250], [2, "ride", 750], [3, "fade", 40]] },
+  { ...KOL_CALLS[2], secs: 2 * 3600, when: "in 2 hours", creator: 2, seed: ["ride", 60], bets: [[3, "ride", 90], [0, "fade", 1200], [1, "fade", 30]] },
+  { ...KOL_CALLS[3], secs: 6 * 3600, when: "in 6 hours", creator: 3, seed: ["ride", 75], bets: [[0, "ride", 20], [1, "fade", 55], [2, "fade", 15]] },
+  { ...KOL_CALLS[4], secs: 12 * 3600, when: "in 12 hours", creator: 0, seed: ["ride", 40], bets: [[1, "ride", 500], [2, "fade", 80], [3, "fade", 25]] },
+  { ...KOL_CALLS[5], secs: 24 * 3600, when: "by this time tomorrow", creator: 1, seed: ["ride", 30], bets: [[2, "fade", 45], [3, "ride", 65], [0, "fade", 10]] },
 ];
 
-export const kolTarget = (spot: number, move: number) => Number((spot * (1 + move)).toPrecision(4));
-
-export const fmtTarget = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 8 });
+export { kolTarget, fmtTarget } from "../packages/sdk/src/index";
 
 /** The row's handle + call: "SOL over $69.18 in 2 hours. Onchain volume is back." (`when` matches the timer). */
 export function kolMeta(spec: KolSpec, target: number, when: string): BattleMeta {
-  return {
-    kol_handle: spec.kol,
-    call_text: `${spec.asset} ${spec.direction === "above" ? "over" : "under"} $${fmtTarget(target)} ${when}. ${spec.reason}`,
-  };
+  return { kol_handle: spec.kol, call_text: kolCallText(spec, target, when) };
 }
 
 /** Latest Hermes price per asset (the key is sent as a Bearer token, never printed). */
