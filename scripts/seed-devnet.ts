@@ -7,6 +7,8 @@
 //   npx tsx scripts/seed-devnet.ts --dry-run      print what it would create, send nothing (from ~/fade)
 //   npx tsx scripts/seed-devnet.ts                create all 6
 //   npx tsx scripts/seed-devnet.ts --count 3      only the first 3 of the list
+//   npx tsx scripts/seed-devnet.ts --assets BTC,SOL --hours 48-168
+//                                     only those assets, expiries spread over 2 to 7 days (whole days past 48 h)
 // Devnet by default (FADE_CLUSTER and RPC_URL as in scripts/common.ts). Refuses mainnet-beta, by name or by the
 // RPC's genesis hash. PYTH_API_KEY (+ PYTH_HERMES_URL) and Supabase come from the environment, else
 // apps/web/.env.local (never printed).
@@ -24,8 +26,6 @@ import {
 import { CLUSTER, RPC_URL, connection, hermesConfig, loadKeypair, run, send, sleep } from "./common";
 import { KOL_SPECS, fmtTarget, hermesSpot, kolMeta, kolTarget, supabaseDb, upsertBattle } from "./localnet-lib";
 
-const MIN_HOURS = 6;
-const MAX_HOURS = 24;
 /** The creator pays rent for the battle (8 + Battle::INIT_SPACE, programs/fade/src/state.rs) and its USDC vault. */
 const BATTLE_BYTES = 247;
 const VAULT_BYTES = 165;
@@ -34,10 +34,18 @@ const TX_FEE_LAMPORTS = 5_000;
 run(async () => {
   const args = process.argv.slice(2);
   const dryRun = args.includes("--dry-run");
-  const countAt = args.indexOf("--count");
-  const count = countAt >= 0 ? Number(args[countAt + 1]) : KOL_SPECS.length;
-  if (!Number.isInteger(count) || count < 1 || count > KOL_SPECS.length) {
-    throw new Error(`--count must be 1 to ${KOL_SPECS.length}`);
+  const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+  const assets = flag("--assets")?.toUpperCase().split(",");
+  const specs = assets ? KOL_SPECS.filter((s) => assets.includes(s.asset)) : KOL_SPECS;
+  if (!specs.length) throw new Error(`--assets matched none of ${[...new Set(KOL_SPECS.map((s) => s.asset))].join(", ")}`);
+  const count = flag("--count") ? Number(flag("--count")) : specs.length;
+  if (!Number.isInteger(count) || count < 1 || count > specs.length) {
+    throw new Error(`--count must be 1 to ${specs.length}`);
+  }
+  // The program allows 60 s to 7 days.
+  const [MIN_HOURS, MAX_HOURS] = (flag("--hours") ?? "6-24").split("-").map(Number);
+  if (!(Number.isInteger(MIN_HOURS) && Number.isInteger(MAX_HOURS) && MIN_HOURS >= 1 && MIN_HOURS <= MAX_HOURS && MAX_HOURS <= 168)) {
+    throw new Error("--hours must be MIN-MAX whole hours, 1 to 168");
   }
 
   if (CLUSTER === "mainnet-beta") throw new Error("seed-devnet never runs on mainnet-beta");
@@ -61,10 +69,11 @@ run(async () => {
   const sol = (n: number) => (n / LAMPORTS_PER_SOL).toFixed(4);
 
   // Whole hours, evenly spaced from MIN_HOURS to MAX_HOURS in list order.
-  const plan = KOL_SPECS.slice(0, count).map((spec, i) => {
-    const hours = count === 1 ? MIN_HOURS : Math.round(MIN_HOURS + ((MAX_HOURS - MIN_HOURS) * i) / (count - 1));
+  const plan = specs.slice(0, count).map((spec, i) => {
+    const spread = count === 1 ? MIN_HOURS : Math.round(MIN_HOURS + ((MAX_HOURS - MIN_HOURS) * i) / (count - 1));
+    const hours = spread >= 48 ? Math.round(spread / 24) * 24 : spread;
     const target = kolTarget(spot[spec.asset], spec.move);
-    const when = hours === 24 ? "by this time tomorrow" : `in ${hours} hours`;
+    const when = hours === 24 ? "by this time tomorrow" : hours >= 48 ? `in ${hours / 24} days` : `in ${hours} hours`;
     return { spec, hours, target, meta: kolMeta(spec, target, when) };
   });
 
